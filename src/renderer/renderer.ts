@@ -2,7 +2,7 @@ import type { AccountView, AppState, Notice, Provider, UsageLine } from '../core
 import type { Api } from '../main/preload';
 import { isSupportedClaudeVersion, MIN_CLAUDE_VERSION } from '../core/claudeVersion';
 import { describeExpiry } from '../core/expiry';
-import { describeAge, formatDateTime } from '../core/format';
+import { describeAge, formatDateTime, shortResets } from '../core/format';
 import { displayLabel, PROVIDER_NAMES } from '../core/labels';
 import { MASCOT_NAMES, spriteFor } from '../core/mascot';
 import { dropIndex, moveById } from '../core/reorder';
@@ -214,7 +214,7 @@ function usageLine(line: UsageLine, stale: boolean): HTMLElement {
   const limit = line.percent >= 100;
   const head = el('div', 'usage-head');
   const value = el('span', 'usage-value');
-  value.append(el('strong', limit ? 'limit' : undefined, `${line.percent}%`), line.resetsText === null ? ' 사용' : ` 사용 · ${line.resetsText} 초기화`);
+  value.append(el('strong', limit ? 'limit' : undefined, `${line.percent}%`), line.resetsText === null ? ' 사용' : ` 사용 · ${shortResets(line.resetsText)} 초기화`);
   head.append(el('span', undefined, displayLabel(line.label)), value);
   const bar = el('div', 'bar');
   const fill = el('div', limit ? 'bar-fill limit' : stale ? 'bar-fill stale' : 'bar-fill');
@@ -325,7 +325,7 @@ function card(a: AccountView, index: number, s: AppState, now: Date): HTMLElemen
       const ex = el('span', expiring ? 'expiry soon' : 'expiry');
       if (expiring) ex.append(icon('warn', 14));
       ex.append(expiry.text);
-      foot.append(ex, el('span', undefined, '·'));
+      foot.append(ex);
     }
     foot.append(relogin());
     c.append(foot);
