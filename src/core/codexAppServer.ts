@@ -65,7 +65,9 @@ export function parseCodexUsage(stdout: string, timeZone: string): UsageParse {
   const week = [limits.primary, limits.secondary].find(
     (w): w is Json => isObject(w) && w.windowDurationMins === WEEK_MINUTES && typeof w.usedPercent === 'number');
   if (!week) return noLines(NO_WEEK);
-  const resetsText = typeof week.resetsAt === 'number' ? formatResetsAt(week.resetsAt, timeZone) : null;
+  // A number that is not a date Intl can format would throw; the line is then shown without its reset time.
+  const resetsAt = week.resetsAt;
+  const resetsText = typeof resetsAt === 'number' && Number.isFinite(new Date(resetsAt * 1000).getTime()) ? formatResetsAt(resetsAt, timeZone) : null;
   return {
     kind: 'ok',
     lines: [{ label: CODEX_WEEK_LABEL, percent: Math.round(week.usedPercent as number), resetsText }],
@@ -77,8 +79,9 @@ export function parseCodexUsage(stdout: string, timeZone: string): UsageParse {
 export function parseCodexAccount(stdout: string): AuthStatus {
   const out: AuthStatus = { known: false, loggedIn: false, email: null, planTier: null, loginExpiresAt: null };
   const got = answer(stdout, ACCOUNT_ID);
-  if (!got) return out;
-  const account = isObject(got.result) ? got.result.account : null;
+  // No answer, or an error answer (an older Codex, an internal error), says nothing about the login.
+  if (!got || !isObject(got.result)) return out;
+  const account = got.result.account;
   if (!isObject(account) || account.type !== 'chatgpt' || typeof account.email !== 'string') return { ...out, known: true };
   return { known: true, loggedIn: true, email: account.email, planTier: typeof account.planType === 'string' ? account.planType : null, loginExpiresAt: null };
 }

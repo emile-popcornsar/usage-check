@@ -188,7 +188,7 @@ function noClaudeBody(s: AppState): HTMLElement {
 }
 
 function loginOverlay(s: AppState): HTMLElement {
-  const chatgpt = s.login.provider === 'chatgpt'; // Codex's login page lets the user pick the account
+  const chatgpt = s.login.provider === 'chatgpt';
   const overlay = el('div', 'overlay');
   const dialog = el('div', 'dialog');
   dialog.setAttribute('role', 'dialog');
@@ -197,7 +197,7 @@ function loginOverlay(s: AppState): HTMLElement {
     icon('spinner', 40),
     el('h2', undefined, '브라우저에서 로그인을 마쳐 주세요'),
     el('p', 'lead', `기본 브라우저에 ${chatgpt ? 'ChatGPT' : 'Claude'}의 공식 로그인 화면이 열렸습니다. 승인하면 이 창으로 돌아옵니다.`),
-    el('p', 'dialog-note', chatgpt ? '브라우저에서 고른 계정이 등록됩니다.' : '지금 브라우저에 로그인돼 있는 계정이 등록됩니다.'),
+    el('p', 'dialog-note', chatgpt ? '브라우저에서 로그인한 ChatGPT 계정이 등록됩니다.' : '지금 브라우저에 로그인돼 있는 계정이 등록됩니다.'),
     button('cancel-login', '취소', 'btn wide', () => api.cancelLogin()),
   );
   overlay.append(dialog);

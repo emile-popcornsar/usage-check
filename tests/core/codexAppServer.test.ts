@@ -24,6 +24,10 @@ it('rounds the percent and leaves out a missing reset time', () => {
   const r = parseCodexUsage(limits({ primary: { usedPercent: 100.6, windowDurationMins: 10080, resetsAt: null }, secondary: null }), 'Asia/Seoul');
   expect(r).toMatchObject({ kind: 'ok', lines: [{ percent: 101, resetsText: null }] });
 });
+it('leaves out a reset time that is not a real date instead of failing', () => {
+  const r = parseCodexUsage(limits({ primary: { usedPercent: 12, windowDurationMins: 10080, resetsAt: 9e15 }, secondary: null }), 'Asia/Seoul');
+  expect(r).toMatchObject({ kind: 'ok', lines: [{ percent: 12, resetsText: null }] });
+});
 it('reports no weekly window, an error answer and no answer differently', () => {
   const noLines = { kind: 'no-lines', credentialExpiresAt: null, modelCalled: false };
   expect(parseCodexUsage(limits({ primary: fiveHours, secondary: null }), 'Asia/Seoul')).toEqual({ ...noLines, preview: ['주간 한도 정보가 없습니다.'] });
@@ -41,7 +45,8 @@ it('reads the account', () => {
   expect(parseCodexAccount(acct(null))).toEqual(out);
   expect(parseCodexAccount(acct({ type: 'apiKey' }))).toEqual(out);
   expect(parseCodexAccount(acct({ type: 'chatgpt', email: null, planType: 'plus' }))).toEqual(out);
-  expect(parseCodexAccount(line({ id: 2, error: { message: 'x' } }))).toEqual(out);
+  // An error answer says nothing about the login (an older Codex, an internal error): unknown, never "logged out".
+  expect(parseCodexAccount(line({ id: 2, error: { message: 'x' } }))).toEqual({ ...out, known: false });
   expect(parseCodexAccount(noise.join('\n'))).toEqual({ ...out, known: false });
 });
 it('knows when an answer has arrived, in any order and only from whole lines', () => {
