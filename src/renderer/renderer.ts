@@ -267,7 +267,7 @@ function card(a: AccountView, index: number, s: AppState, now: Date): HTMLElemen
   // The active mark is Claude Code's default login; a ChatGPT account with the same e-mail is another account.
   const active = a.provider === 'claude' && s.activeEmail !== null && s.activeEmail.toLowerCase() === a.email.toLowerCase();
 
-  const c = el('section', loginRequired || limit ? 'card alert' : 'card');
+  const c = el('section', `${loginRequired || limit ? 'card alert' : 'card'} ${a.provider}`); // the service names the bar colour
   makeMovable(c, a, index, s.accounts.length);
   const head = el('div', 'card-head');
   const who = el('div', 'who');

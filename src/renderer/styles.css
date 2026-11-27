@@ -10,6 +10,8 @@
   --accent-text: #9C4A28;
   --bar-bg: #E3E3DC;
   --bar-stale: #E8B9A6;
+  --chatgpt: #141413;
+  --chatgpt-stale: #A9A9A2;
   --danger: #B42318;
   --danger-text: #A3231B;
   --info-bg: #FBEEE8;
@@ -550,7 +552,16 @@ h1 {
   background: var(--bar-stale);
 }
 
-.bar-fill.limit {
+/* a ChatGPT card's bar is black like its mark; a bar at its limit stays red on both kinds of card */
+.card.chatgpt .bar-fill {
+  background: var(--chatgpt);
+}
+
+.card.chatgpt .bar-fill.stale {
+  background: var(--chatgpt-stale);
+}
+
+.card .bar-fill.limit {
   background: var(--danger);
 }
 
