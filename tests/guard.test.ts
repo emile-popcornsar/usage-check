@@ -20,6 +20,15 @@ it('runs only the agreed Claude Code commands', () => {
   expect(cmds).toContain("'-p', '/usage', '--safe-mode', '--no-session-persistence', '--output-format', 'json'");
   expect(offenders(/setup-token|--dangerously|--bare/)).toEqual([]);
 });
+it('never touches the Codex login file and sends Codex only the agreed requests', () => {
+  expect(offenders(/auth\.json/)).toEqual([]);
+  // Never: spending a rate-limit reset, starting a model turn, or a login of this program's own.
+  expect(offenders(/rateLimitResetCredit|\bthread\/|\bturn\/|login\/start/)).toEqual([]);
+  const methods = [...readFileSync('src/core/codexAppServer.ts', 'utf8').matchAll(/method: '([^']+)'/g)].map((m) => m[1]).sort();
+  expect(methods).toEqual(['account/rateLimits/read', 'account/read', 'initialize', 'initialized']);
+  const cmds = readFileSync('src/main/codexCommands.ts', 'utf8');
+  expect([...cmds.matchAll(/\.run\(\[([^\]]*)\]/g)].map((m) => m[1]).sort()).toEqual(["'--version'", "'app-server'", "'app-server'", "'login'", "'logout'"]);
+});
 it('ships a content security policy', () => {
   expect(readFileSync('src/renderer/index.html', 'utf8')).toContain("default-src 'self'");
 });
