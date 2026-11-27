@@ -3,7 +3,7 @@
   "productName": "Usage Check",
   "version": "1.0.0",
   "private": true,
-  "description": "Claude 계정 사용량 확인 프로그램",
+  "description": "Claude·ChatGPT 계정 사용량 확인 프로그램",
   "license": "MIT",
   "main": "dist/main.js",
   "engines": {
