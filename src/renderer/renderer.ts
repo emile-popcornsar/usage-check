@@ -1,9 +1,9 @@
-import type { AccountStatus, AccountView, AppState, Notice, UsageLine } from '../core/types';
+import type { AccountView, AppState, Notice, Provider, UsageLine } from '../core/types';
 import type { Api } from '../main/preload';
 import { isSupportedClaudeVersion, MIN_CLAUDE_VERSION } from '../core/claudeVersion';
-import { describeExpiry, type ExpiryState } from '../core/expiry';
+import { describeExpiry } from '../core/expiry';
 import { describeAge, formatDateTime } from '../core/format';
-import { displayLabel } from '../core/labels';
+import { displayLabel, PROVIDER_NAMES } from '../core/labels';
 import { MASCOT_NAMES, spriteFor } from '../core/mascot';
 import { dropIndex, moveById } from '../core/reorder';
 import { spriteToSvg } from './mascotSvg';
@@ -27,6 +27,9 @@ let drag: { id: string; from: number } | null = null;
 // After a click on the character, the newly picked one says its name until this time.
 const BUBBLE_MS = 2_000;
 let bubbleUntil = 0;
+// The menu under [계정 추가] that asks which service's account to add.
+let menuOpen = false;
+const PROVIDERS: readonly Provider[] = ['claude', 'chatgpt'];
 
 // Every piece of text goes in through textContent; only spriteToSvg's own markup uses innerHTML.
 function el<K extends keyof HTMLElementTagNameMap>(tag: K, className?: string, text?: string): HTMLElementTagNameMap[K] {
@@ -46,11 +49,20 @@ function button(key: string, text: string, className: string, onClick: () => voi
   return b;
 }
 
-function icon(name: 'warn' | 'check' | 'clock' | 'terminal' | 'spinner', size: number): Element {
+function icon(name: 'warn' | 'check' | 'clock' | 'terminal' | 'spinner' | Provider, size: number): Element {
   const template = document.getElementById(`icon-${name}`) as HTMLTemplateElement;
   const svg = template.content.firstElementChild!.cloneNode(true) as Element;
   svg.setAttribute('width', String(size));
   svg.setAttribute('height', String(size));
+  return svg;
+}
+
+// The service's mark in front of an e-mail: the only thing that tells a Claude card from a ChatGPT card.
+function providerIcon(provider: Provider, size: number): Element {
+  const svg = icon(provider, size);
+  svg.removeAttribute('aria-hidden');
+  svg.setAttribute('role', 'img');
+  svg.setAttribute('aria-label', PROVIDER_NAMES[provider]);
   return svg;
 }
 
@@ -85,11 +97,34 @@ function header(s: AppState, screen: Screen): HTMLElement {
   title.append(el('h1', undefined, '계정 사용량'));
   const refresh = button('refresh', '새로고침', 'btn', () => api.refresh(), true);
   refreshButton = screen === 'cards' ? refresh : null;
-  const add = button('add', '계정 추가', 'btn primary', () => api.addAccount(), screen === 'no-claude' || screen === 'login');
+  const canAdd = screen !== 'no-claude' && screen !== 'login';
+  if (!canAdd) menuOpen = false;
+  const add = button('add', '계정 추가', 'btn primary', () => { menuOpen = !menuOpen; render(); }, !canAdd);
+  add.setAttribute('aria-haspopup', 'menu');
+  add.setAttribute('aria-expanded', String(menuOpen));
   const actions = el('div', 'actions');
   actions.append(refresh, add);
+  if (menuOpen) actions.append(addMenu());
   top.append(title, actions);
   return top;
+}
+
+function startAdd(provider: Provider): void {
+  menuOpen = false;
+  api.addAccount(provider);
+  render();
+}
+
+function addMenu(): HTMLElement {
+  const menu = el('div', 'menu');
+  menu.setAttribute('role', 'menu');
+  for (const provider of PROVIDERS) {
+    const item = button(`add:${provider}`, `${PROVIDER_NAMES[provider]} 계정`, 'menu-item', () => startAdd(provider));
+    item.setAttribute('role', 'menuitem');
+    item.prepend(icon(provider, 20));
+    menu.append(item);
+  }
+  return menu;
 }
 
 function noticeBand(n: Notice): HTMLElement {
@@ -113,16 +148,21 @@ function emptyBody(s: AppState): HTMLElement {
   body.append(...bands(s));
   const steps = el('ol', 'steps');
   steps.append(
-    el('li', undefined, '브라우저에서 등록할 계정으로 claude.ai에 로그인합니다.'),
-    el('li', undefined, '아래 [계정 추가]를 누릅니다.'),
+    el('li', undefined, '브라우저에서 등록할 계정으로 Claude 또는 ChatGPT에 로그인합니다.'),
+    el('li', undefined, '아래에서 추가할 계정의 종류를 누릅니다.'),
     el('li', undefined, '브라우저에서 승인하면 이 창에 사용량이 나타납니다.'),
+  );
+  const row = el('div', 'row');
+  row.append(
+    button('add-big:claude', 'Claude 계정 추가', 'btn primary large', () => api.addAccount('claude')),
+    button('add-big:chatgpt', 'ChatGPT 계정 추가', 'btn large', () => api.addAccount('chatgpt')),
   );
   body.append(
     mascotButton(s, 'big'),
     el('h2', undefined, '등록된 계정이 없습니다'),
     steps,
-    button('add-big', '계정 추가', 'btn primary large', () => api.addAccount()),
-    el('p', 'fine', '로그인은 Claude Code의 공식 화면에서 이루어집니다. 이 프로그램은 로그인 정보를 보관하지 않습니다.'),
+    row,
+    el('p', 'fine', '로그인은 Claude Code와 Codex의 공식 화면에서 이루어집니다. 이 프로그램은 로그인 정보를 보관하지 않습니다.'),
   );
   return body;
 }
@@ -147,7 +187,8 @@ function noClaudeBody(s: AppState): HTMLElement {
   return body;
 }
 
-function loginOverlay(): HTMLElement {
+function loginOverlay(s: AppState): HTMLElement {
+  const chatgpt = s.login.provider === 'chatgpt'; // Codex's login page lets the user pick the account
   const overlay = el('div', 'overlay');
   const dialog = el('div', 'dialog');
   dialog.setAttribute('role', 'dialog');
@@ -155,8 +196,8 @@ function loginOverlay(): HTMLElement {
   dialog.append(
     icon('spinner', 40),
     el('h2', undefined, '브라우저에서 로그인을 마쳐 주세요'),
-    el('p', 'lead', '기본 브라우저에 Claude의 공식 로그인 화면이 열렸습니다. 승인하면 이 창으로 돌아옵니다.'),
-    el('p', 'dialog-note', '지금 브라우저에 로그인돼 있는 계정이 등록됩니다.'),
+    el('p', 'lead', `기본 브라우저에 ${chatgpt ? 'ChatGPT' : 'Claude'}의 공식 로그인 화면이 열렸습니다. 승인하면 이 창으로 돌아옵니다.`),
+    el('p', 'dialog-note', chatgpt ? '브라우저에서 고른 계정이 등록됩니다.' : '지금 브라우저에 로그인돼 있는 계정이 등록됩니다.'),
     button('cancel-login', '취소', 'btn wide', () => api.cancelLogin()),
   );
   overlay.append(dialog);
@@ -191,11 +232,6 @@ function badge(className: string, text: string, iconName?: 'warn' | 'clock'): HT
   return b;
 }
 
-// Spec 3.1: [다시 로그인] shows only when the login needs attention (the user may later narrow this to expired only).
-function needsRelogin(status: AccountStatus, expiry: ExpiryState): boolean {
-  return status === 'login-required' || expiry === 'expired' || expiry === 'soon';
-}
-
 // Cards are reordered by drag and drop on the card body, or by Alt+ArrowUp/Down from a control inside the card.
 function makeMovable(c: HTMLElement, a: AccountView, index: number, count: number): void {
   c.draggable = true;
@@ -228,12 +264,15 @@ function card(a: AccountView, index: number, s: AppState, now: Date): HTMLElemen
   const limit = showLines && a.lines.some((l) => l.percent >= 100);
   const expiry = describeExpiry(a.credentialExpiresAt, now);
   const expiring = expiry.state === 'soon' || expiry.state === 'expired';
-  const active = s.activeEmail !== null && s.activeEmail.toLowerCase() === a.email.toLowerCase();
+  // The active mark is Claude Code's default login; a ChatGPT account with the same e-mail is another account.
+  const active = a.provider === 'claude' && s.activeEmail !== null && s.activeEmail.toLowerCase() === a.email.toLowerCase();
 
   const c = el('section', loginRequired || limit ? 'card alert' : 'card');
   makeMovable(c, a, index, s.accounts.length);
   const head = el('div', 'card-head');
-  head.append(el('span', 'email', a.email));
+  const who = el('div', 'who');
+  who.append(providerIcon(a.provider, 22), el('span', 'email', a.email));
+  head.append(who);
   const badges = el('div', 'badges');
   if (stale) badges.append(badge('badge-stale', a.fetchedAt ? `${ageOf(a.fetchedAt, now)} 값` : '조회 실패', 'clock'));
   if (loginRequired) badges.append(badge('badge-alert', '로그인 필요', 'warn'));
@@ -243,13 +282,18 @@ function card(a: AccountView, index: number, s: AppState, now: Date): HTMLElemen
     badges.append(b);
   }
   const remove = button(`remove:${a.id}`, '×', 'btn close', () => api.removeAccount(a.id), s.login.inProgress);
-  remove.setAttribute('aria-label', `${a.email} 계정 삭제`);
+  remove.setAttribute('aria-label', `${a.email} ${PROVIDER_NAMES[a.provider]} 계정 삭제`);
   badges.append(remove);
   head.append(badges);
   c.append(head);
 
+  // Always there, as text: a login can be renewed at any time, not only when it is about to end.
+  const relogin = () => button(`relogin:${a.id}`, '다시 로그인', 'link', () => api.relogin(a.id));
+
   if (loginRequired) {
-    c.append(el('p', 'card-text', '로그인이 만료되어 사용량을 읽을 수 없습니다.'));
+    const text = el('p', 'card-text', '로그인이 만료되어 사용량을 읽을 수 없습니다. ');
+    text.append(relogin());
+    c.append(text);
     const first = a.lines[0];
     if (first && a.fetchedAt) {
       c.append(el('p', 'card-text sub', `마지막 조회 ${formatDateTime(a.fetchedAt)} · ${displayLabel(first.label)} ${first.percent}% 사용`));
@@ -270,24 +314,22 @@ function card(a: AccountView, index: number, s: AppState, now: Date): HTMLElemen
   if (stale) {
     const preview = el('div', 'preview');
     const lines = a.failurePreview ?? [];
-    preview.append(el('span', 'preview-title', lines.length > 0 ? '이번 조회는 실패했습니다. Claude Code의 응답:' : '이번 조회는 실패했습니다.'));
+    preview.append(el('span', 'preview-title', lines.length > 0 ? `이번 조회는 실패했습니다. ${a.provider === 'chatgpt' ? 'Codex' : 'Claude Code'}의 응답:` : '이번 조회는 실패했습니다.'));
     for (const line of lines) preview.append(el('span', 'preview-line', line));
     c.append(preview);
   }
 
-  const foot = el('div', loginRequired ? 'card-foot end' : 'card-foot');
   if (!loginRequired) {
-    const ex = el('span', expiring ? 'expiry soon' : 'expiry');
-    if (expiring) ex.append(icon('warn', 14));
-    ex.append(expiry.text);
-    foot.append(ex);
+    const foot = el('div', 'card-foot');
+    if (a.provider === 'claude') { // Codex does not tell when a ChatGPT login ends
+      const ex = el('span', expiring ? 'expiry soon' : 'expiry');
+      if (expiring) ex.append(icon('warn', 14));
+      ex.append(expiry.text);
+      foot.append(ex, el('span', undefined, '·'));
+    }
+    foot.append(relogin());
+    c.append(foot);
   }
-  if (needsRelogin(a.status, expiry.state)) {
-    const buttons = el('div', 'card-buttons');
-    buttons.append(button(`relogin:${a.id}`, '다시 로그인', 'btn small primary', () => api.relogin(a.id)));
-    foot.append(buttons);
-  }
-  c.append(foot);
   return c;
 }
 
@@ -404,7 +446,7 @@ function render(): void {
   foot.append(footer);
   if (screen === 'cards' || screen === 'empty') foot.append(autoRefreshButton(s));
   const parts: Node[] = [header(s, screen), body, foot];
-  if (screen === 'login') parts.push(loginOverlay());
+  if (screen === 'login') parts.push(loginOverlay(s));
   root.replaceChildren(...parts);
   renderedScreen = screen;
   body.scrollTop = scrollTop;
@@ -427,6 +469,17 @@ setInterval(tick, 1000);
 // Over anything but the list a drop is not taken, so no drop line shows; leaving the window ends the drag.
 document.addEventListener('dragover', (e) => {
   if (drag && !(e.target instanceof Element && e.target.closest('main.body'))) showGap(null);
+});
+// The add menu closes on a click anywhere else and on Escape.
+document.addEventListener('click', (e) => {
+  if (!menuOpen || (e.target instanceof Element && e.target.closest('.menu, [data-key="add"]'))) return;
+  menuOpen = false;
+  render();
+});
+document.addEventListener('keydown', (e) => {
+  if (!menuOpen || e.key !== 'Escape') return;
+  menuOpen = false;
+  render();
 });
 document.addEventListener('dragleave', (e) => {
   if (drag && (e.clientX <= 0 || e.clientY <= 0 || e.clientX >= window.innerWidth || e.clientY >= window.innerHeight)) endDrag();

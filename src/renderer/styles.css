@@ -94,13 +94,6 @@ button {
   padding: 0 20px;
 }
 
-.btn.small {
-  height: 36px;
-  padding: 0 12px;
-  font-size: 13px;
-  font-weight: 400;
-}
-
 .btn.close {
   width: 28px;
   height: 28px;
@@ -201,9 +194,61 @@ h1 {
 }
 
 .actions {
+  position: relative; /* for the add menu */
   margin-left: auto; /* stays at the right end, also on a second row */
   display: flex;
   gap: 8px;
+}
+
+/* the menu under [계정 추가]: which service's account to add */
+.menu {
+  position: absolute;
+  top: calc(100% + 6px);
+  right: 0;
+  z-index: 10;
+  width: 200px;
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+  border: 1px solid var(--card-border);
+  border-radius: 8px;
+  background: var(--card);
+  box-shadow: 0 6px 16px rgba(27, 27, 25, 0.14);
+}
+
+.menu-item {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 10px 14px;
+  border: 0;
+  background: none;
+  color: var(--text);
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+
+.menu-item + .menu-item {
+  border-top: 1px solid var(--card-border);
+}
+
+.menu-item:hover,
+.menu-item:focus-visible {
+  background: var(--bg);
+}
+
+/* text that acts: [다시 로그인] */
+.link {
+  padding: 0;
+  border: 0;
+  background: none;
+  color: var(--accent-text);
+  font: inherit;
+  font-weight: 700;
+  text-decoration: underline;
+  text-underline-offset: 2px;
+  cursor: pointer;
 }
 
 .foot {
@@ -385,6 +430,14 @@ h1 {
   gap: 8px;
 }
 
+/* the service's mark and the e-mail */
+.who {
+  min-width: 0;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
 .email {
   min-width: 0;
   font-weight: 700;
@@ -532,18 +585,10 @@ h1 {
 }
 
 .card-foot {
-  min-height: 36px; /* the height of [다시 로그인], so a card does not change size when it appears */
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
-  justify-content: space-between;
-  gap: 8px;
-}
-
-.card-foot.end {
-  justify-content: flex-end;
-}
-
-.expiry {
+  gap: 2px 6px;
   font-size: 12px;
   color: var(--text-sub);
 }
@@ -554,12 +599,6 @@ h1 {
   gap: 5px;
   font-weight: 700;
   color: var(--danger-text);
-}
-
-.card-buttons {
-  flex-shrink: 0;
-  display: flex;
-  gap: 6px;
 }
 
 /* login overlay */

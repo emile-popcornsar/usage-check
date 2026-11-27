@@ -29,6 +29,17 @@ const account = (i, { all, fable, resets, expiresIn, usage: raw, saved }) => ({
   fake: raw === null ? null : { status: status(EMAILS[i], expiresIn), usage: raw ?? usage(all, fable, resets, expiresIn) },
   saved: saved ?? null,
 });
+// One ChatGPT account: what Codex says in its folder (`percent` null = no fake.json, i.e. logged out). Codex gives no login expiry.
+const chatgpt = (i, { percent, resetsAt, saved }) => ({
+  provider: 'chatgpt',
+  email: EMAILS[i],
+  expiresIn: null,
+  fake: percent === null ? null : {
+    account: { type: 'chatgpt', email: EMAILS[i], planType: 'plus' },
+    rateLimits: { primary: { usedPercent: percent, windowDurationMins: 10080, resetsAt: Math.floor((now + resetsAt) / 1000) }, secondary: null },
+  },
+  saved: saved ?? null,
+});
 
 const NORMAL = [
   account(0, { all: 19, fable: 20, resets: 'Nov 11, 7am', expiresIn: 27 * DAY + HOUR }),
@@ -75,6 +86,15 @@ const SCENARIOS = {
       account(2, { all: 71, fable: 66, resets: 'Nov 16, 2pm', expiresIn: 26 * DAY + HOUR }),
     ],
   },
+  // Both services in one list, in the order of the approved mockup; the last ChatGPT login has ended.
+  mixed: {
+    accounts: [
+      account(0, { all: 19, fable: 20, resets: 'Dec 2, 7am', expiresIn: 27 * DAY + HOUR }),
+      chatgpt(0, { percent: 43, resetsAt: 4 * DAY }),
+      account(1, { all: 62, fable: 58, resets: 'Dec 4, 2pm', expiresIn: 2 * DAY + HOUR }),
+      chatgpt(2, { percent: null, saved: { lines: [{ label: 'Current week', percent: 88, resetsText: 'Nov 30, 9am (Asia/Seoul)' }], fetchedAt: at(-2 * DAY) } }),
+    ],
+  },
   'no-claude': { accounts: [], claudeMissing: true },
 };
 
@@ -95,8 +115,8 @@ const stored = spec.accounts.map((a, i) => {
   mkdirSync(folder, { recursive: true });
   if (a.fake) writeFileSync(join(folder, 'fake.json'), JSON.stringify(a.fake));
   return {
-    id, provider: 'claude', email: a.email, addedAt: at(-30 * DAY),
-    lines: a.saved?.lines ?? [], fetchedAt: a.saved?.fetchedAt ?? null, credentialExpiresAt: at(a.expiresIn),
+    id, provider: a.provider ?? 'claude', email: a.email, addedAt: at(-30 * DAY),
+    lines: a.saved?.lines ?? [], fetchedAt: a.saved?.fetchedAt ?? null, credentialExpiresAt: a.expiresIn === null ? null : at(a.expiresIn),
   };
 });
 writeFileSync(join(dataDir, 'accounts.json'), JSON.stringify({ version: 1, mascot: 'flame', claudePath: null, ...spec.settings, accounts: stored }, null, 2));
@@ -114,10 +134,11 @@ const env = {
   USAGE_CHECK_CLAUDE_PATH: spec.claudeMissing ? join(root, 'missing', 'claude.exe') : resolve('tests', 'fixtures', 'fake-claude.cmd'),
   FAKE_CLAUDE_DEFAULT: defaultLogin,
   FAKE_CLAUDE_VERSION: spec.claudeVersion ?? '', // empty: the fake's own default version
+  USAGE_CHECK_CODEX_PATH: resolve('tests', 'fixtures', 'fake-codex.cmd'), // never the real Codex
 };
 // A CLAUDE_CONFIG_DIR from the developer's shell would point the fake's default login at a real folder.
 for (const key of Object.keys(env)) {
-  if (['CLAUDE_CONFIG_DIR', 'ELECTRON_RUN_AS_NODE'].includes(key.toUpperCase())) delete env[key];
+  if (['CLAUDE_CONFIG_DIR', 'CODEX_HOME', 'ELECTRON_RUN_AS_NODE'].includes(key.toUpperCase())) delete env[key];
 }
 
 const timeout = 180_000;
