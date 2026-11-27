@@ -1,16 +1,33 @@
 import { mkdirSync, rmSync } from 'node:fs';
 import { join } from 'node:path';
-import type { AccountStatus, AppState, Notice, StoreFile, StoredAccount } from '../core/types';
+import type { AccountStatus, AppState, AuthStatus, Notice, Provider, StoreFile, StoredAccount, UsageParse } from '../core/types';
 import { averageWeeklyPercent, flameStageFor, nextMascot } from '../core/mascot';
 import { reconcileLogin } from '../core/reconcile';
 import { COOLDOWN_MS, INFO_NOTICE_MS, isCoolingDown } from '../core/refreshPolicy';
 import { clampZoom } from '../core/zoom';
-import type { ClaudeRunner } from './claudeCli';
+import type { ClaudeRunner, RunResult } from './claudeCli';
 import { logout, readAuthStatus, readUsage, startLogin } from './claudeCommands';
+import { codexLogout, readCodexAccount, readCodexUsage, startCodexLogin } from './codexCommands';
 import { loadStore, saveStore } from './store';
 
 export type RefreshTrigger = 'start' | 'manual' | 'timer' | 'focus';
-export type ServiceDeps = { dataDir: string; runner: ClaudeRunner | null; claudeVersion: string | null; now: () => Date; newId: () => string; onChange: (s: AppState) => void };
+export type ServiceDeps = {
+  dataDir: string;
+  runner: ClaudeRunner | null; // Claude Code; without it nothing runs at all
+  claudeVersion: string | null;
+  codex: { runner: ClaudeRunner | null; version: string | null }; // for ChatGPT accounts; the program works without it
+  now: () => Date;
+  newId: () => string;
+  onChange: (s: AppState) => void;
+};
+
+// What is run in an account folder; one set per service.
+type Ops = {
+  usage(dir: string): Promise<UsageParse>;
+  status(dir: string): Promise<AuthStatus>;
+  login(dir: string, email: string | null): { done: Promise<RunResult>; cancel(): void };
+  logout(dir: string): Promise<void>;
+};
 
 type Card = { status: AccountStatus; failurePreview: string[] | null };
 
@@ -19,6 +36,8 @@ const LOADING: Card = { status: 'loading', failurePreview: null };
 const LOGIN_FAILED = '로그인이 완료되지 않았습니다.';
 const LOGIN_UNCONFIRMED = '로그인 상태를 확인하지 못했습니다. 잠시 뒤 다시 시도해 주세요.';
 const LOGIN_TIMED_OUT = ' 5분이 지나 중단했습니다.';
+const CODEX_MISSING = 'Codex를 찾을 수 없습니다.';
+const CODEX_INSTALL = ' ChatGPT 계정의 사용량은 PC에 설치된 Codex를 통해 읽습니다. 터미널에서 npm install -g @openai/codex 로 설치한 뒤 이 프로그램을 다시 열어 주세요.';
 
 // Deletes an account folder without looking inside it. A folder that is still locked stays on disk and is never used again.
 function removeFolder(dir: string): void {
@@ -40,6 +59,7 @@ export class AccountsService {
   private autoRefreshPaused = false;
   private reading: Promise<void> | null = null;
   private loginRunning = false;
+  private loginProvider: Provider | null = null; // the service of the login in progress
   private removing = 0; // account folders being logged out and deleted; nothing may start in one meanwhile
   private cancelRunningLogin: (() => void) | null = null;
   private disposed = false;
@@ -56,8 +76,8 @@ export class AccountsService {
       claude: { found: this.deps.runner !== null, version: this.deps.claudeVersion },
       accounts: accounts.map((a) => ({ ...a, ...(this.cards.get(a.id) ?? LOADING) })),
       activeEmail: this.activeEmail,
-      codex: { found: false, version: null },
-      login: { inProgress: this.loginRunning, provider: null },
+      codex: { found: this.deps.codex.runner !== null, version: this.deps.codex.version },
+      login: { inProgress: this.loginRunning, provider: this.loginProvider },
       notice: this.notice,
       refreshing: this.reading !== null,
       lastFetchAt: this.lastStart === null ? null : new Date(this.lastStart).toISOString(),
@@ -77,13 +97,13 @@ export class AccountsService {
     await this.read(runner, this.store.accounts.map((a) => a.id));
   }
 
-  addAccount(): Promise<void> {
-    return this.login(null);
+  addAccount(provider: Provider): Promise<void> {
+    return this.login(provider, null);
   }
 
   async relogin(id: string): Promise<void> {
     const account = this.find(id);
-    if (account) await this.login(account.email);
+    if (account) await this.login(account.provider, account.email);
   }
 
   cancelLogin(): void {
@@ -92,12 +112,14 @@ export class AccountsService {
 
   async removeAccount(id: string): Promise<void> {
     const runner = this.deps.runner;
-    if (!runner || this.disposed || !this.find(id)) return;
+    const account = this.find(id);
+    if (!runner || this.disposed || !account) return;
+    const ops = this.ops(account.provider);
     this.removing++;
     try {
       await this.readsDone(); // a read may still be running in that folder
       if (this.disposed) return;
-      await logout(runner, this.folder(id));
+      if (ops) await ops.logout(this.folder(id)); // without the service's program the folder is deleted as it is
       removeFolder(this.folder(id));
       this.store = { ...this.store, accounts: this.store.accounts.filter((a) => a.id !== id) };
       this.cards.delete(id);
@@ -183,23 +205,30 @@ export class AccountsService {
   }
 
   // Spec 7.3: log in into a new folder, and only once it holds a logged-in account touch the list.
-  private async login(intendedEmail: string | null): Promise<void> {
+  private async login(provider: Provider, intendedEmail: string | null): Promise<void> {
     const runner = this.deps.runner;
     if (!runner || this.disposed || this.loginRunning || this.removing > 0) return;
+    const ops = this.ops(provider);
+    if (!ops) { // only Codex can be missing here
+      this.setNotice({ kind: 'warn', text: CODEX_MISSING + CODEX_INSTALL });
+      this.emit();
+      return;
+    }
     const id = this.deps.newId();
     const dir = this.folder(id);
     mkdirSync(dir, { recursive: true });
-    const login = startLogin(runner, dir, intendedEmail);
+    const login = ops.login(dir, intendedEmail);
     this.cancelRunningLogin = login.cancel;
     this.loginRunning = true;
+    this.loginProvider = provider;
     this.setNotice(null);
     this.emit();
 
     try {
       const result = await login.done;
       this.cancelRunningLogin = null;
-      let status = result.code === 0 && !this.disposed ? await readAuthStatus(runner, dir) : null;
-      if (status && !status.known && !this.disposed) status = await readAuthStatus(runner, dir); // one more try if nothing was printed
+      let status = result.code === 0 && !this.disposed ? await ops.status(dir) : null;
+      if (status && !status.known && !this.disposed) status = await ops.status(dir); // one more try if nothing was printed
       if (this.disposed || !status?.loggedIn || status.email === null) {
         removeFolder(dir);
         const text = result.timedOut ? LOGIN_FAILED + LOGIN_TIMED_OUT : status && !status.known ? LOGIN_UNCONFIRMED : LOGIN_FAILED;
@@ -208,7 +237,7 @@ export class AccountsService {
       }
 
       const now = this.deps.now().toISOString();
-      const merged = reconcileLogin(this.store.accounts, { id, provider: 'claude', email: status.email, credentialExpiresAt: status.loginExpiresAt, now }, intendedEmail);
+      const merged = reconcileLogin(this.store.accounts, { id, provider, email: status.email, credentialExpiresAt: status.loginExpiresAt, now }, intendedEmail);
       this.store = { ...this.store, accounts: merged.accounts };
       saveStore(this.deps.dataDir, this.store);
       this.setNotice(merged.notice);
@@ -218,12 +247,13 @@ export class AccountsService {
       await this.readsDone(); // a read may still be running in a folder that is about to go
       for (const oldId of merged.replacedIds) {
         this.cards.delete(oldId);
-        if (!this.disposed) await logout(runner, this.folder(oldId)); // after dispose no new process starts
+        if (!this.disposed) await ops.logout(this.folder(oldId)); // after dispose no new process starts
         removeFolder(this.folder(oldId));
       }
     } finally {
       this.cancelRunningLogin = null;
       this.loginRunning = false;
+      this.loginProvider = null;
       this.emit();
     }
     if (!this.disposed) await this.read(runner, [id]);
@@ -240,7 +270,7 @@ export class AccountsService {
       while (!this.disposed && !modelCalled) {
         const id = queue.shift(); // taken only once it will be read, so what is left in the queue was not started
         if (id === undefined) return;
-        if (await this.readAccount(runner, id)) modelCalled = true;
+        if (await this.readAccount(id)) modelCalled = true;
       }
     };
     const workers = Array.from({ length: PARALLEL_READS }, worker);
@@ -256,8 +286,16 @@ export class AccountsService {
   }
 
   // Returns true when this read called the model.
-  private async readAccount(runner: ClaudeRunner, id: string): Promise<boolean> {
-    const parse = await readUsage(runner, this.folder(id), () => this.disposed);
+  private async readAccount(id: string): Promise<boolean> {
+    const account = this.find(id);
+    if (!account) return false; // removed while it waited in the queue
+    const ops = this.ops(account.provider);
+    if (!ops) {
+      this.cards.set(id, { status: 'stale', failurePreview: [CODEX_MISSING] });
+      this.emit();
+      return false;
+    }
+    const parse = await ops.usage(this.folder(id));
     if (this.disposed) return false;
     const modelCalled = parse.kind !== 'unreadable' && parse.modelCalled;
     if (modelCalled) this.autoRefreshPaused = true;
@@ -271,7 +309,7 @@ export class AccountsService {
       };
       card = { status: 'ok', failurePreview: null };
     } else {
-      const status = await readAuthStatus(runner, this.folder(id));
+      const status = await ops.status(this.folder(id));
       if (this.disposed) return modelCalled;
       // Only a status that says "logged out" asks for a login; one that could not be read keeps the last values.
       card = status.known && !status.loggedIn ? { status: 'login-required', failurePreview: null } : { status: 'stale', failurePreview: parse.preview };
@@ -291,6 +329,26 @@ export class AccountsService {
   private async readsDone(): Promise<void> {
     // A failed save is reported to the caller of that read, not here.
     while (this.reading) await this.reading.catch(() => {});
+  }
+
+  // The four commands of a service, or null when its program is not installed (only Codex can be; see refresh()).
+  private ops(provider: Provider): Ops | null {
+    if (provider === 'chatgpt') {
+      const codex = this.deps.codex.runner;
+      return codex && {
+        usage: (dir) => readCodexUsage(codex, dir),
+        status: (dir) => readCodexAccount(codex, dir),
+        login: (dir) => startCodexLogin(codex, dir),
+        logout: (dir) => codexLogout(codex, dir),
+      };
+    }
+    const claude = this.deps.runner;
+    return claude && {
+      usage: (dir) => readUsage(claude, dir, () => this.disposed),
+      status: (dir) => readAuthStatus(claude, dir),
+      login: (dir, email) => startLogin(claude, dir, email),
+      logout: (dir) => logout(claude, dir),
+    };
   }
 
   private find(id: string): StoredAccount | undefined {

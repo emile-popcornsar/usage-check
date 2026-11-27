@@ -68,14 +68,14 @@ function seed(dataDir: string, accounts: StoredAccount[]): void {
   for (const a of accounts) mkdirSync(folder(dataDir, a.id), { recursive: true });
 }
 function service(dataDir: string, runner: ClaudeRunner | null, now: () => Date = () => new Date(2026, 10, 6, 16, 0)) {
-  return new AccountsService({ dataDir, runner, claudeVersion: '2.1.319', now, newId: () => 'n1', onChange: () => {} });
+  return new AccountsService({ dataDir, runner, claudeVersion: '2.1.319', codex: { runner: null, version: null }, now, newId: () => 'n1', onChange: () => {} });
 }
 
 it('refresh stores a good reading', async () => {
   const dataDir = tmp(); let t = new Date(2026, 10, 6, 16, 0);
   saveStore(dataDir, { ...EMPTY_STORE, accounts: [{ id: 'a', provider: 'claude', email: 'x@t.com', addedAt: 'n', lines: [], fetchedAt: null, credentialExpiresAt: null }] });
   const { runner } = fakeRunner((c) => isUsage(c) ? ok(loggedIn) : ok(JSON.stringify({ loggedIn: true, email: 'x@t.com' })));
-  const svc = new AccountsService({ dataDir, runner, claudeVersion: '2.1.319', now: () => t, newId: () => 'n1', onChange: () => {} });
+  const svc = new AccountsService({ dataDir, runner, claudeVersion: '2.1.319', codex: { runner: null, version: null }, now: () => t, newId: () => 'n1', onChange: () => {} });
   await svc.refresh('start');
   const a = svc.getState().accounts[0];
   expect(a.status).toBe('ok');
@@ -195,7 +195,7 @@ it('addAccount registers the account the browser logged in', async () => {
     return ok(loggedIn);
   });
   const svc = service(dataDir, runner);
-  await svc.addAccount();
+  await svc.addAccount('claude');
   const s = svc.getState();
   expect(s.accounts.map((a) => [a.id, a.email])).toEqual([['n1', 'y@t.com']]);
   expect(existsSync(folder(dataDir, 'n1'))).toBe(true);
@@ -250,7 +250,7 @@ it('a failed, cancelled or timed-out login leaves nothing behind', async () => {
     const before = loadStore(dataDir);
     const { runner } = fakeRunner((c, signal) => isLogin(c) ? k.login(signal) : status('x@t.com'));
     const svc = service(dataDir, runner);
-    const done = svc.addAccount();
+    const done = svc.addAccount('claude');
     expect(svc.getState().login.inProgress, k.name).toBe(true);
     if (k.cancel) svc.cancelLogin();
     await done;
@@ -271,7 +271,7 @@ it('a login that ends without an account is rejected', async () => {
   const before = loadStore(dataDir);
   const { runner } = fakeRunner((c) => isLogin(c) ? ok('') : status(c.configDir === folder(dataDir, 'n1') ? null : 'x@t.com'));
   const svc = service(dataDir, runner);
-  await svc.addAccount();
+  await svc.addAccount('claude');
   expect(existsSync(folder(dataDir, 'n1'))).toBe(false);
   expect(loadStore(dataDir)).toEqual(before);
   expect(svc.getState().accounts.map((a) => a.id)).toEqual(['a']);
@@ -315,14 +315,14 @@ it('dispose cancels a login in progress', async () => {
     return status('y@t.com');
   });
   const svc = service(dataDir, runner);
-  const done = svc.addAccount();
+  const done = svc.addAccount('claude');
   svc.dispose();
   await done;
   expect(loginSignal?.aborted).toBe(true);
   expect(existsSync(folder(dataDir, 'n1'))).toBe(false);
   const made = calls.length;
   await svc.refresh('start');
-  await svc.addAccount();
+  await svc.addAccount('claude');
   expect(calls.length).toBe(made);
 });
 
@@ -332,7 +332,7 @@ it('without Claude Code nothing runs', async () => {
   expect(svc.getState().claude.found).toBe(false);
   const before = svc.getState();
   await svc.refresh('start');
-  await svc.addAccount();
+  await svc.addAccount('claude');
   expect(svc.getState()).toEqual(before);
   expect(existsSync(join(dataDir, 'profiles'))).toBe(false);
 });
@@ -356,7 +356,7 @@ it('a removal in progress blocks reads in that folder and new logins', async () 
   const removing = svc.removeAccount('a');
   await tick();
   await svc.refresh('focus');
-  const adding = svc.addAccount();
+  const adding = svc.addAccount('claude');
   pendingLogout.open(ok(''));
   await removing;
   await adding;
@@ -389,7 +389,7 @@ it('a failed save after a login does not leave the login in progress', async () 
   const { runner } = fakeRunner((c) => isLogin(c) ? ok('Login successful.') : status('y@t.com'));
   const svc = service(dataDir, runner);
   mkdirSync(join(dataDir, 'accounts.json.tmp')); // saveStore cannot write its temp file
-  await expect(svc.addAccount()).rejects.toThrow();
+  await expect(svc.addAccount('claude')).rejects.toThrow();
   expect(svc.getState().login.inProgress).toBe(false);
 });
 
@@ -454,7 +454,7 @@ it('a login whose first status read fails is confirmed by a second read', async 
     return isStatus(c) ? status(null) : ok(loggedIn);
   });
   const svc = service(dataDir, runner);
-  await svc.addAccount();
+  await svc.addAccount('claude');
   expect(statusReads).toBe(2);
   expect(svc.getState().accounts.map((a) => [a.id, a.email])).toEqual([['n1', 'y@t.com']]);
   expect(existsSync(folder(dataDir, 'n1'))).toBe(true);
@@ -469,7 +469,7 @@ it('a login whose status cannot be read twice leaves nothing behind', async () =
     return isStatus(c) && c.configDir === folder(dataDir, 'n1') ? noStatus : status('x@t.com');
   });
   const svc = service(dataDir, runner);
-  await svc.addAccount();
+  await svc.addAccount('claude');
   expect(calls.filter((c) => isStatus(c) && c.configDir === folder(dataDir, 'n1'))).toHaveLength(2);
   expect(existsSync(folder(dataDir, 'n1'))).toBe(false);
   expect(loadStore(dataDir)).toEqual(before);
@@ -498,7 +498,7 @@ it('removeAccount still reports the new list when the save fails', async () => {
   seed(dataDir, [account('a', 'x@t.com'), account('b', 'y@t.com')]);
   const seen: string[][] = [];
   const { runner } = fakeRunner(() => ok(''));
-  const svc = new AccountsService({ dataDir, runner, claudeVersion: '2.1.319', now: () => new Date(), newId: () => 'n1', onChange: (s) => seen.push(s.accounts.map((a) => a.id)) });
+  const svc = new AccountsService({ dataDir, runner, claudeVersion: '2.1.319', codex: { runner: null, version: null }, now: () => new Date(), newId: () => 'n1', onChange: (s) => seen.push(s.accounts.map((a) => a.id)) });
   mkdirSync(join(dataDir, 'accounts.json.tmp')); // saveStore cannot write its temp file
   await expect(svc.removeAccount('a')).rejects.toThrow();
   expect(seen.at(-1)).toEqual(['b']);
@@ -540,7 +540,7 @@ it('moveAccount does nothing while a login or a removal runs, or after dispose',
   const pendingLogout = gate();
   const { runner } = fakeRunner((c, signal) => isLogin(c) ? untilAborted(signal) : isLogout(c) ? pendingLogout.wait : status(null));
   const svc = service(dataDir, runner);
-  const login = svc.addAccount();
+  const login = svc.addAccount('claude');
   svc.moveAccount('b', 0);
   expect(ids(svc)).toEqual(['a', 'b', 'c']);
   expect(savedIds(dataDir)).toEqual(['a', 'b', 'c']);
@@ -605,7 +605,7 @@ it('setAutoRefresh saves the choice and reports it in the state', () => {
   const dataDir = tmp();
   seed(dataDir, [account('a', 'a@t.com')]);
   const seen: boolean[] = [];
-  const svc = new AccountsService({ dataDir, runner: fakeRunner(() => ok('')).runner, claudeVersion: '2.1.319', now: () => new Date(), newId: () => 'n1', onChange: (s) => seen.push(s.autoRefresh) });
+  const svc = new AccountsService({ dataDir, runner: fakeRunner(() => ok('')).runner, claudeVersion: '2.1.319', codex: { runner: null, version: null }, now: () => new Date(), newId: () => 'n1', onChange: (s) => seen.push(s.autoRefresh) });
   expect(svc.getState().autoRefresh).toBe(true);
   svc.setAutoRefresh(false);
   expect(seen).toEqual([false]);
@@ -622,7 +622,7 @@ afterEach(() => { vi.useRealTimers(); });
 function noticeService() {
   const dataDir = tmp();
   const seen: (string | null)[] = [];
-  const svc = new AccountsService({ dataDir, runner: fakeRunner(() => ok('')).runner, claudeVersion: '2.1.319', now: () => new Date(), newId: () => 'n1', onChange: (s) => seen.push(s.notice?.text ?? null) });
+  const svc = new AccountsService({ dataDir, runner: fakeRunner(() => ok('')).runner, claudeVersion: '2.1.319', codex: { runner: null, version: null }, now: () => new Date(), newId: () => 'n1', onChange: (s) => seen.push(s.notice?.text ?? null) });
   return { svc, seen };
 }
 
@@ -684,7 +684,7 @@ it('the registration notice closes by itself', async () => {
     return isStatus(c) ? status(c.configDir === folder(dataDir, 'n1') ? 'y@t.com' : null) : ok(loggedIn);
   });
   const svc = service(dataDir, runner);
-  await svc.addAccount();
+  await svc.addAccount('claude');
   expect(svc.getState().notice).toEqual({ kind: 'info', text: 'y@t.com Claude 계정을 등록했습니다.' });
   vi.advanceTimersByTime(10_000);
   expect(svc.getState().notice).toBeNull();
