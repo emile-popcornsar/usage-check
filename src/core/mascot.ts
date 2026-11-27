@@ -1,4 +1,5 @@
 import type { FlameStage, MascotId, UsageLine } from './types';
+import { CODEX_WEEK_LABEL } from './labels';
 import { SPRITES } from './mascotPixels';
 
 export type Sprite = {
@@ -24,7 +25,7 @@ export function flameStageFor(average: number | null): FlameStage {
 export function averageWeeklyPercent(accounts: { lines: UsageLine[] }[]): number | null {
   const percents: number[] = [];
   for (const account of accounts) {
-    const line = account.lines.find((l) => l.label === 'Current week (all models)');
+    const line = account.lines.find((l) => l.label === 'Current week (all models)' || l.label === CODEX_WEEK_LABEL);
     if (line) percents.push(line.percent);
   }
   if (percents.length === 0) return null;

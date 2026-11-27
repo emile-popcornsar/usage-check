@@ -9,13 +9,13 @@ const dir = () => mkdtempSync(join(tmpdir(), 'usage check 테스트 '));
 it('starts empty and round-trips', () => {
   const d = dir();
   expect(loadStore(d)).toEqual(EMPTY_STORE);
-  const s = { ...EMPTY_STORE, mascot: 'squid' as const, accounts: [{ id: 'a', email: 'x@t.com', addedAt: 'n', lines: [], fetchedAt: null, credentialExpiresAt: null }] };
+  const s = { ...EMPTY_STORE, mascot: 'squid' as const, accounts: [{ id: 'a', provider: 'chatgpt' as const, email: 'x@t.com', addedAt: 'n', lines: [], fetchedAt: null, credentialExpiresAt: null }] };
   saveStore(d, s);
   expect(loadStore(d)).toEqual(s);
 });
 it('keeps only well-formed entries and fills in missing fields', () => {
   const d = dir();
-  const good = { id: 'b0f3c1e2-7a4d-4e5f-9a8b-1c2d3e4f5a6b', email: 'x@t.com', addedAt: 'n', lines: [], fetchedAt: null, credentialExpiresAt: null };
+  const good = { id: 'b0f3c1e2-7a4d-4e5f-9a8b-1c2d3e4f5a6b', provider: 'claude', email: 'x@t.com', addedAt: 'n', lines: [], fetchedAt: null, credentialExpiresAt: null };
   writeFileSync(join(d, 'accounts.json'), JSON.stringify({
     version: 1, mascot: 'dragon', claudePath: 5,
     accounts: [
@@ -28,9 +28,16 @@ it('keeps only well-formed entries and fills in missing fields', () => {
   }));
   expect(loadStore(d)).toEqual({
     version: 1, mascot: 'flame', claudePath: null, zoom: 0, autoRefresh: true,
-    accounts: [good, { id: 'f_1', email: 'y@t.com', addedAt: '', lines: [], fetchedAt: null, credentialExpiresAt: null }],
+    accounts: [good, { id: 'f_1', provider: 'claude', email: 'y@t.com', addedAt: '', lines: [], fetchedAt: null, credentialExpiresAt: null }],
   });
   expect(readdirSync(d).some((f) => f.startsWith('accounts.json.bad-'))).toBe(false);
+});
+it('reads an account without a service, or with an unknown one, as a Claude account', () => {
+  const d = dir();
+  writeFileSync(join(d, 'accounts.json'), JSON.stringify({ version: 1, accounts: [
+    { id: 'a', email: 'a@b.com' }, { id: 'b', email: 'b@b.com', provider: 'chatgpt' }, { id: 'c', email: 'c@b.com', provider: 'gemini' },
+  ] }));
+  expect(loadStore(d).accounts.map((a) => a.provider)).toEqual(['claude', 'chatgpt', 'claude']);
 });
 it('keeps a known mascot and a saved path', () => {
   const d = dir();

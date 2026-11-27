@@ -19,6 +19,7 @@ function validAccount(v: unknown): StoredAccount | null {
   if (typeof a.id !== 'string' || !SAFE_ID.test(a.id) || typeof a.email !== 'string' || a.email === '') return null;
   return {
     id: a.id,
+    provider: a.provider === 'chatgpt' ? 'chatgpt' : 'claude', // entries saved before ChatGPT accounts existed have none
     email: a.email,
     addedAt: typeof a.addedAt === 'string' ? a.addedAt : '',
     lines: Array.isArray(a.lines) ? a.lines : [],

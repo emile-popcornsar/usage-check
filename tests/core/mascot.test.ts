@@ -25,6 +25,9 @@ describe('mascot', () => {
       { lines: [all(71)] },
     ])).toBe(61);
   });
+  it('counts a ChatGPT account by its weekly line', () => {
+    expect(averageWeeklyPercent([{ lines: [all(20)] }, { lines: [{ label: 'Current week', percent: 80, resetsText: null }] }])).toBe(50);
+  });
   it('leaves out accounts with no all-models line', () => {
     expect(averageWeeklyPercent([{ lines: [all(40)] }, { lines: [] }, { lines: [{ label: 'Other', percent: 99, resetsText: null }] }])).toBe(40);
     expect(averageWeeklyPercent([{ lines: [] }])).toBeNull();

@@ -95,7 +95,7 @@ const stored = spec.accounts.map((a, i) => {
   mkdirSync(folder, { recursive: true });
   if (a.fake) writeFileSync(join(folder, 'fake.json'), JSON.stringify(a.fake));
   return {
-    id, email: a.email, addedAt: at(-30 * DAY),
+    id, provider: 'claude', email: a.email, addedAt: at(-30 * DAY),
     lines: a.saved?.lines ?? [], fetchedAt: a.saved?.fetchedAt ?? null, credentialExpiresAt: at(a.expiresIn),
   };
 });

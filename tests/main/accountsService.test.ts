@@ -59,7 +59,7 @@ const untilAborted = (signal?: AbortSignal) => new Promise<RunResult>((resolve) 
 });
 
 const account = (id: string, email: string, lines: UsageLine[] = []): StoredAccount =>
-  ({ id, email, addedAt: 'n', lines, fetchedAt: null, credentialExpiresAt: null });
+  ({ id, provider: 'claude', email, addedAt: 'n', lines, fetchedAt: null, credentialExpiresAt: null });
 const previous: UsageLine[] = [{ label: 'Current week (all models)', percent: 50, resetsText: 'Nov 9, 7am (Asia/Seoul)' }];
 const folder = (dataDir: string, id: string) => join(dataDir, 'profiles', id);
 
@@ -73,7 +73,7 @@ function service(dataDir: string, runner: ClaudeRunner | null, now: () => Date =
 
 it('refresh stores a good reading', async () => {
   const dataDir = tmp(); let t = new Date(2026, 10, 6, 16, 0);
-  saveStore(dataDir, { ...EMPTY_STORE, accounts: [{ id: 'a', email: 'x@t.com', addedAt: 'n', lines: [], fetchedAt: null, credentialExpiresAt: null }] });
+  saveStore(dataDir, { ...EMPTY_STORE, accounts: [{ id: 'a', provider: 'claude', email: 'x@t.com', addedAt: 'n', lines: [], fetchedAt: null, credentialExpiresAt: null }] });
   const { runner } = fakeRunner((c) => isUsage(c) ? ok(loggedIn) : ok(JSON.stringify({ loggedIn: true, email: 'x@t.com' })));
   const svc = new AccountsService({ dataDir, runner, claudeVersion: '2.1.319', now: () => t, newId: () => 'n1', onChange: () => {} });
   await svc.refresh('start');
@@ -199,7 +199,7 @@ it('addAccount registers the account the browser logged in', async () => {
   const s = svc.getState();
   expect(s.accounts.map((a) => [a.id, a.email])).toEqual([['n1', 'y@t.com']]);
   expect(existsSync(folder(dataDir, 'n1'))).toBe(true);
-  expect(s.notice?.text).toBe('y@t.com 계정을 등록했습니다.');
+  expect(s.notice?.text).toBe('y@t.com Claude 계정을 등록했습니다.');
   expect(calls.find(isLogin)!.args).not.toContain('--email');
 });
 
@@ -685,7 +685,7 @@ it('the registration notice closes by itself', async () => {
   });
   const svc = service(dataDir, runner);
   await svc.addAccount();
-  expect(svc.getState().notice).toEqual({ kind: 'info', text: 'y@t.com 계정을 등록했습니다.' });
+  expect(svc.getState().notice).toEqual({ kind: 'info', text: 'y@t.com Claude 계정을 등록했습니다.' });
   vi.advanceTimersByTime(10_000);
   expect(svc.getState().notice).toBeNull();
 });

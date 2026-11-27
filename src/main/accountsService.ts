@@ -56,7 +56,8 @@ export class AccountsService {
       claude: { found: this.deps.runner !== null, version: this.deps.claudeVersion },
       accounts: accounts.map((a) => ({ ...a, ...(this.cards.get(a.id) ?? LOADING) })),
       activeEmail: this.activeEmail,
-      login: { inProgress: this.loginRunning },
+      codex: { found: false, version: null },
+      login: { inProgress: this.loginRunning, provider: null },
       notice: this.notice,
       refreshing: this.reading !== null,
       lastFetchAt: this.lastStart === null ? null : new Date(this.lastStart).toISOString(),
@@ -207,7 +208,7 @@ export class AccountsService {
       }
 
       const now = this.deps.now().toISOString();
-      const merged = reconcileLogin(this.store.accounts, { id, email: status.email, credentialExpiresAt: status.loginExpiresAt, now }, intendedEmail);
+      const merged = reconcileLogin(this.store.accounts, { id, provider: 'claude', email: status.email, credentialExpiresAt: status.loginExpiresAt, now }, intendedEmail);
       this.store = { ...this.store, accounts: merged.accounts };
       saveStore(this.deps.dataDir, this.store);
       this.setNotice(merged.notice);
