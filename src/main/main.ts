@@ -4,11 +4,13 @@ import { existsSync, mkdirSync, writeFileSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { join } from 'node:path';
 import type { AppState } from '../core/types';
+import { PROVIDER_NAMES } from '../core/labels';
 import { AUTO_REFRESH_MS, focusNeedsRefresh, periodicReadDue } from '../core/refreshPolicy';
 import { nextZoom, zoomStepForKey, type ZoomStep } from '../core/zoom';
 import { AccountsService } from './accountsService';
-import { claudeUsable, createRunner, findClaude, type ClaudeRunner } from './claudeCli';
+import { claudeUsable, CODEX_KIND, createRunner, findClaude, findCodex, type ClaudeRunner } from './claudeCli';
 import { readVersion } from './claudeCommands';
+import { readCodexVersion } from './codexCommands';
 import { loadStore, saveStore } from './store';
 
 if (process.env.USAGE_CHECK_DATA_DIR) {
@@ -26,6 +28,7 @@ const TITLE = `Usage Check (v${app.getVersion()})`;
 let win: BrowserWindow | null = null;
 let service: AccountsService | null = null;
 let runner: ClaudeRunner | null = null;
+let codexRunner: ClaudeRunner | null = null; // Codex, for ChatGPT accounts; null when it is not installed
 let ready: Promise<void> = Promise.resolve(); // the latest start or rebuild of the service
 let rebuilding = false;
 let quitting = false;
@@ -77,12 +80,26 @@ async function startService(): Promise<void> {
     r = null;
     version = null;
   }
+  // Codex is looked for at every start and its path is not saved. Without it the program works as before.
+  const codexPath = findCodex({
+    override: process.env.USAGE_CHECK_CODEX_PATH ?? null,
+    env: process.env,
+    platform: process.platform,
+    homeDir: homedir(),
+    exists: existsSync,
+  });
+  const c = codexPath === null ? null : createRunner(codexPath, workDir, process.env, CODEX_KIND);
+  const codexVersion = c === null ? null : await readCodexVersion(c);
   if (quitting) {
     r?.dispose();
+    c?.dispose();
     return;
   }
   runner = r;
-  service = new AccountsService({ dataDir, runner: r, claudeVersion: version, now: () => new Date(), newId: randomUUID, onChange: publish });
+  codexRunner = c;
+  service = new AccountsService({
+    dataDir, runner: r, claudeVersion: version, codex: { runner: c, version: codexVersion }, now: () => new Date(), newId: randomUUID, onChange: publish,
+  });
   // A zoom chosen while there was no service (start-up, rebuild) was applied but not saved. Never the level read
   // back from the page: before dom-ready that is 0 and would overwrite the saved one.
   if (zoomChanged) safely(() => service?.setZoom(zoomLevel));
@@ -98,8 +115,10 @@ async function startService(): Promise<void> {
 async function stopService(): Promise<void> {
   const s = service;
   const r = runner;
+  const c = codexRunner;
   service = null;
   runner = null;
+  codexRunner = null;
   s?.dispose();
   await new Promise<void>((resolve) => {
     const t = setTimeout(resolve, STOP_WAIT_MS);
@@ -109,6 +128,7 @@ async function stopService(): Promise<void> {
     });
   });
   r?.dispose();
+  c?.dispose();
 }
 
 // Saves the path to use (null: search again) and starts the service over with it.
@@ -146,7 +166,7 @@ async function confirmRemove(id: string): Promise<void> {
   if (!win || !account) return;
   const { response } = await dialog.showMessageBox(win, {
     type: 'warning',
-    message: `${account.email} 계정을 목록에서 삭제할까요?`,
+    message: `${account.email} ${PROVIDER_NAMES[account.provider]} 계정을 목록에서 삭제할까요?`,
     detail: '이 PC에 저장된 이 계정의 로그인도 함께 지워집니다.',
     buttons: ['삭제', '취소'],
     defaultId: 1,
@@ -201,7 +221,9 @@ function registerIpc(): void {
     return service ? service.getState() : null;
   });
   ipcMain.on('action:refresh', () => { if (service) void track(service.refresh('manual')); });
-  ipcMain.on('action:add-account', () => { if (service) void track(service.addAccount()); });
+  ipcMain.on('action:add-account', (_e, provider: unknown) => {
+    if (service && (provider === 'claude' || provider === 'chatgpt')) void track(service.addAccount(provider));
+  });
   ipcMain.on('action:relogin', (_e, id: unknown) => { if (service && typeof id === 'string') void track(service.relogin(id)); });
   ipcMain.on('action:cancel-login', () => safely(() => service?.cancelLogin()));
   ipcMain.on('action:remove-account', (_e, id: unknown) => { if (typeof id === 'string') confirmRemove(id).catch(logError); });
